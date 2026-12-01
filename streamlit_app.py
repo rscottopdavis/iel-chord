@@ -33,12 +33,17 @@ st.set_page_config(page_title="Chord · Common Chord Global", layout="wide", ini
 BRAND_CSS = """
 <style>
 .block-container {padding-top: 1.6rem;}
-.chord-band {background:#142D30; border-bottom:3px solid #D8B77A; border-radius:6px;
-             padding:.55rem 1rem; display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem 1rem;}
-.chord-band .t {color:#F5F1E8; font-weight:700; font-size:1.25rem; letter-spacing:.02em;}
-.chord-band .s {color:#D8B77A; font-size:.9rem;}
-.chord-band .m {color:#B9C7C3; font-size:.78rem; margin-left:auto;}
-[data-testid="stMetricValue"] {font-size:1.55rem;}
+.chord-band {background:#142D30; border-radius:6px; padding:.7rem 1.1rem .8rem; color:#F5F1E8;}
+.chord-band .top {display:flex; flex-wrap:wrap; justify-content:space-between; gap:.2rem 1rem;
+                  font-size:.8rem; color:#B9C7C3; letter-spacing:.02em;}
+.chord-band .top b {color:#F5F1E8; font-weight:700;}
+.chord-band .top i {color:#D8B77A; font-style:normal;}
+.chord-band .row {display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem 1rem; margin-top:.35rem;}
+.chord-band .t {color:#F5F1E8; font-weight:700; font-size:1.6rem; letter-spacing:-.02em; line-height:1.2;}
+.chord-band .t i {color:#D8B77A; font-style:normal;}
+.chord-band .s {color:#D2DFD8; font-size:.95rem;}
+.chord-band .crumb {color:#B9C7C3; font-size:.8rem; margin-top:.15rem;}
+[data-testid="stMetricValue"] {font-size:1.55rem; font-variant-numeric:tabular-nums;}
 @media (max-width: 640px) {.block-container {padding-top: 3.4rem;}}
 </style>
 """
@@ -51,7 +56,7 @@ WIDGET_KEYS = {"customer_id": "in_customer", "country_code": "in_market", "servi
                "monthly_hours": "in_hours", "customer_price_per_hour_eur": "in_price"}
 SELECTION_KEYS = ("selected_partner", "rationale", "justification")
 SCENARIO_SHORT = {"sweden": "Sweden", "austria": "Austria", "finland": "Finland"}
-APPROVAL_COLORS = {"Sales review": "#315D58", "Finance review": "#C79A4B", "Executive review": "#9B3D3D"}
+APPROVAL_COLORS = {"Sales review": "#315D58", "Finance review": "#8A500C", "Executive review": "#A12E35"}
 CLAIM_CATEGORY = {"recommendation": "Partner recommendation", "reference": "ID reference", "figure": "Stated figure",
                   "negotiation": "Negotiation option", "action": "Controlled next action",
                   "authority": "Authority tripwire"}
@@ -238,12 +243,15 @@ with errors_box:
 # ================================================================ header, context, status
 st.markdown(BRAND_CSS, unsafe_allow_html=True)
 st.markdown(
-    '<div class="chord-band"><span class="t">Chord</span>'
-    '<span class="s">Commercial decision intelligence · Common Chord Global</span>'
-    f'<span class="m">Synthetic data · scenario date {policy.as_of.isoformat()}</span></div>',
+    '<div class="chord-band"><div class="top"><span><b>IEL<i>.</i></b> Intelligent Enterprise Lab · '
+    'Common Chord Global (fictional enterprise)</span>'
+    f'<span>Synthetic data · scenario date {policy.as_of.isoformat()}</span></div>'
+    '<div class="row"><span class="t">chord<i>.</i></span>'
+    '<span class="s">Assess an opportunity: eligible partners, margin and the right human reviewer.</span></div>'
+    '<div class="crumb">Win business › Commercial decisions</div></div>',
     unsafe_allow_html=True)
-st.caption("**Deterministic core** establishes facts and enforces policy · **Interpretive edge** explains "
-           "(rule-based, or your own AI via manual transfer) · **Humans** decide and remain accountable.")
+st.caption("**Rules engine** establishes the facts and applies policy · **Explanations** are rule-based, or come "
+           "from your own AI by manual copy-and-paste · **People** decide and stay accountable.")
 
 market = dataset.markets.get(str(raw.get("country_code") or "").upper())
 service = dataset.services.get(str(raw.get("service_id") or "").upper())
