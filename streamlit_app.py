@@ -32,7 +32,8 @@ st.set_page_config(page_title="Chord · Common Chord Global", layout="wide", ini
 
 BRAND_CSS = """
 <style>
-.block-container {padding-top: 1.6rem;}
+/* UX-047: clear Streamlit's 3.75rem (60 px) transparent toolbar; 1.6rem hid the top of the header band. */
+.block-container {padding-top: 4.5rem;}
 .chord-band {background:#142D30; border-radius:6px; padding:.7rem 1.1rem .8rem; color:#F5F1E8;}
 .chord-band .top {display:flex; flex-wrap:wrap; justify-content:space-between; gap:.2rem 1rem;
                   font-size:.8rem; color:#B9C7C3; letter-spacing:.02em;}
@@ -44,7 +45,6 @@ BRAND_CSS = """
 .chord-band .s {color:#D2DFD8; font-size:.95rem;}
 .chord-band .crumb {color:#B9C7C3; font-size:.8rem; margin-top:.15rem;}
 [data-testid="stMetricValue"] {font-size:1.55rem; font-variant-numeric:tabular-nums;}
-@media (max-width: 640px) {.block-container {padding-top: 3.4rem;}}
 </style>
 """
 
