@@ -253,6 +253,29 @@ st.markdown(
 st.caption("**Rules engine** establishes the facts and applies policy · **Explanations** are rule-based, or come "
            "from your own AI by manual copy-and-paste · **People** decide and stay accountable.")
 
+# UX-048-050 (Sprint 4 section G): visible usage guide and plain-language reading of the results. Presentation only;
+# every figure shown below comes from the engine result already computed above.
+with st.container(border=True):
+    st.markdown(
+        "**What this helps you do:** check whether a customer request can be quoted, which service partner should "
+        "deliver it, how profitable it is and which person must review it.\n\n"
+        "**How to use it**\n"
+        "1. In the **Opportunity** panel on the left (on a phone, open it with **»** at the top left), press "
+        "**Sweden**, **Austria** or **Finland** to load a ready-made example.\n"
+        "2. Or change **Target market**, **Required service**, **Monthly service hours** or **Proposed price**. "
+        "Results update automatically; there is no run button.\n"
+        "3. Read the three status cards and the four figures below, then *What your results mean*.\n"
+        "4. Compare partners in the **Partner Intelligence** tab; test another price in **Negotiation**.")
+    with st.expander("Try this example · what Chord cannot tell you"):
+        st.markdown(
+            "**Try this example (tested):** press **Sweden** (100 hours of local operational support at EUR 100.00 "
+            "per hour). Expected: *Eligible for review*, partner P030, gross margin 32.00%, *Sales review*. "
+            "Then press **Austria**: margin 19.09% and *Finance review*. **Finland** shows a blocked request "
+            "with no eligible partner. To start again, press **Sweden**.\n\n"
+            "**What Chord cannot tell you:** it works on a fictional company's synthetic data and only the direct "
+            "partner cost is included, so the margin is not a full profit figure. It never approves a quote: "
+            "a person decides.")
+
 market = dataset.markets.get(str(raw.get("country_code") or "").upper())
 service = dataset.services.get(str(raw.get("service_id") or "").upper())
 ctx = [f"**{market.country_name} ({market.country_code})**" if market else "Market —",
@@ -294,6 +317,38 @@ elif sel is not None:
                      placeholder="e.g. strategic entry, time-limited, recovery plan…")
     elif a.break_even_warning:
         st.warning("**Break-even:** zero gross profit. Executive review required.")
+
+# UX-049: what the results mean, next to the results (values from the engine result above; nothing recalculated).
+with st.container(border=True):
+    st.markdown("**What your results mean**")
+    if result.blocked:
+        st.markdown(
+            "**No eligible partner, so no quote.** Chord could not find a partner allowed to deliver this request "
+            "under company policy (for example quality below the minimum, an expired or unverified rate, or not "
+            "enough capacity). An unsuitable partner means: do not quote yet.\n\n"
+            "**Next:** open **Excluded partners** in the **Partner Intelligence** tab to see each reason, resolve "
+            "it with Partner Management (or change the inputs), then check again.")
+    elif sel is not None:
+        f, a = sel.financials, sel.approval
+        n_ok = len(partner_comparison(result))
+        st.markdown(
+            f"- **Monthly revenue** EUR {f.revenue_eur:,.2f}: hours × proposed price, what the customer pays.\n"
+            f"- **Direct cost** EUR {f.direct_cost_eur:,.2f}: what partner {sel.partner_id} charges for those hours, "
+            "the only cost included in this model.\n"
+            f"- **Gross profit** EUR {f.gross_profit_eur:,.2f}: revenue minus direct cost.\n"
+            f"- **Gross margin** {fmt_pct(f.margin_pct_exact)}: gross profit as a share of revenue. The company "
+            f"target is {policy.margin_target_pct}%.\n"
+            f"- **Eligible vs ranked:** {n_ok} partner(s) passed every eligibility check (country and service, "
+            f"verified and active, quality at least {policy.min_quality}, a valid rate on the date, enough capacity). "
+            "Among those, Chord recommends the highest quality first, then the lowest rate, so the recommended "
+            "partner is not always the most profitable one.\n"
+            f"- **Who reviews:** the margin decides. Below {policy.executive_below_pct}% goes to Executive review, "
+            f"{policy.executive_below_pct}% to below {policy.finance_below_pct}% to Finance review, "
+            f"{policy.finance_below_pct}% or more to Sales review. This quote needs **{a.label}**.\n\n"
+            "**Nothing is approved.** The named reviewer decides. **Next:** compare alternatives in **Partner "
+            "Intelligence**, or try another price in **Negotiation**.")
+    else:
+        st.markdown("Complete the inputs in the **Opportunity** panel; the messages there say what is missing.")
 
 # ================================================================ detail tabs
 t_partner, t_ai, t_neg, t_gov, t_record, t_about = st.tabs(
