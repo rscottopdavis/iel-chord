@@ -1,39 +1,41 @@
-"""Chord — commercial decision intelligence workspace (Streamlit UI).
+"""Chord — guided quote profit and margin calculator (Streamlit UI).
 
-UI only. Every figure, eligibility decision and approval route comes from
-chord.engine on each rerun, so displayed results always match the current inputs.
+UI only. Every figure, eligibility decision and review route comes from chord.engine on each
+rerun, so what the page shows always matches the current inputs. Plain-language wording comes
+from chord.guided; canonical partner IDs stay in the engine result, the AI briefing and the
+decision record.
 Run:  .venv\\Scripts\\python.exe -m streamlit run streamlit_app.py
 """
 
 from __future__ import annotations
 
-from datetime import date
 from decimal import Decimal
 
-import altair as alt
-import pandas as pd
 import streamlit as st
 
-from chord.ai_exchange import (CATEGORIES, CHECKS_PASSED, INVALID, PARTIAL, REJECTED_RESPONSE, RESPONSE_SCHEMA_VERSION,
-                               STALE, briefing_id, build_briefing, validate_ai_response)
+from chord.ai_exchange import (CHECKS_PASSED, INVALID, PARTIAL, REJECTED_RESPONSE, RESPONSE_SCHEMA_VERSION, STALE,
+                               briefing_id, build_briefing, validate_ai_response)
 from chord.config import DATA_DIR, POLICY_PATH
 from chord.data_loader import load_dataset
 from chord.engine import evaluate_opportunity
 from chord.explain import get_explainer
-from chord.insights import (ANNUAL_NOTE, decision_memo, decision_status, md_escape, partner_comparison)
-from chord.money import fmt_eur, fmt_pct, parse_decimal
+from chord.guided import (MARKET_NAMES, MARKET_ORDER, OPENING_MARKET, build_request, counteroffer,
+                          customer_choices, deal_overview, eur, long_date, lower_cost_alternatives, market_choices,
+                          partner_labels, plain_reasons, reconcile_selection, sample_request, service_choices,
+                          threshold_label, unblock_hint)
+from chord.insights import ANNUAL_NOTE, decision_memo, md_escape
+from chord.money import fmt_pct
 from chord.negotiation import negotiation_points
 from chord.policy import load_policy
-from chord.presentation import (HUMAN_REVIEW_STATUS, decision_record_download, decision_summary, exact_margin_text,
+from chord.presentation import (HUMAN_REVIEW_STATUS, decision_record_download, decision_summary,
                                 governance_metadata, governance_rows, opportunity_fingerprint)
-from chord.scenarios import SCENARIOS, SCENARIOS_BY_KEY
 
-st.set_page_config(page_title="Chord · Common Chord Global", layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title="Chord · Quote profit and margin calculator", layout="centered",
+                   initial_sidebar_state="collapsed")
 
 BRAND_CSS = """
 <style>
-/* UX-047: clear Streamlit's 3.75rem (60 px) transparent toolbar; 1.6rem hid the top of the header band. */
-.block-container {padding-top: 4.5rem;}
+.block-container {padding-top: 4.5rem; max-width: 52rem;}
 .chord-band {background:#142D30; border-radius:6px; padding:.7rem 1.1rem .8rem; color:#F5F1E8;}
 .chord-band .top {display:flex; flex-wrap:wrap; justify-content:space-between; gap:.2rem 1rem;
                   font-size:.8rem; color:#B9C7C3; letter-spacing:.02em;}
@@ -43,23 +45,38 @@ BRAND_CSS = """
 .chord-band .t {color:#F5F1E8; font-weight:700; font-size:1.6rem; letter-spacing:-.02em; line-height:1.2;}
 .chord-band .t i {color:#D8B77A; font-style:normal;}
 .chord-band .s {color:#D2DFD8; font-size:.95rem;}
-.chord-band .crumb {color:#B9C7C3; font-size:.8rem; margin-top:.15rem;}
-[data-testid="stMetricValue"] {font-size:1.55rem; font-variant-numeric:tabular-nums;}
+.deal-card {border-radius:8px; padding:1rem 1.2rem; color:#F5F1E8; background:#142D30; margin:.4rem 0 .8rem;}
+.deal-card.loss {background:#7A2027;} .deal-card.break_even {background:#7A4A0C;}
+.deal-card .lbl {font-size:.9rem; color:#D2DFD8; letter-spacing:.02em;}
+.deal-card .amt {font-size:2.6rem; font-weight:700; line-height:1.15; font-variant-numeric:tabular-nums;}
+.deal-card .sub {font-size:.95rem; color:#E6EEE9; margin-top:.2rem;}
+.deal-bars {margin:.3rem 0 .6rem;}
+.deal-bars .row {display:grid; grid-template-columns:1fr auto; gap:.15rem .8rem; margin:.55rem 0;}
+.deal-bars .row b {font-variant-numeric:tabular-nums;}
+.deal-bars .track {grid-column:1 / -1; background:#E7E9E2; border-radius:4px; height:18px; overflow:hidden;}
+.deal-bars .track i {display:block; height:18px; print-color-adjust:exact; -webkit-print-color-adjust:exact;}
+.deal-bars .scale {font-size:.8rem; color:#5B6B66;}
+[data-testid="stMetricValue"] {font-size:1.35rem; font-variant-numeric:tabular-nums;}
+@media (max-width: 640px) {
+  .block-container {padding-left:1rem; padding-right:1rem;}
+  .deal-card .amt {font-size:2.1rem;}
+}
 </style>
 """
 
 OUTCOME_MARK = {"passed": "✓ passed", "failed": "✗ failed", "warning": "! warning",
                 "not_performed": "— not performed", "not_applicable": "n/a"}
-FIELD_LABELS = {"country_code": "Target market", "service_id": "Required service",
-                "monthly_hours": "Monthly service hours", "customer_price_per_hour_eur": "Proposed customer price"}
-WIDGET_KEYS = {"customer_id": "in_customer", "country_code": "in_market", "service_id": "in_service",
-               "monthly_hours": "in_hours", "customer_price_per_hour_eur": "in_price"}
-SELECTION_KEYS = ("selected_partner", "rationale", "justification")
-SCENARIO_SHORT = {"sweden": "Sweden", "austria": "Austria", "finland": "Finland"}
-APPROVAL_COLORS = {"Sales review": "#315D58", "Finance review": "#8A500C", "Executive review": "#A12E35"}
 CLAIM_CATEGORY = {"recommendation": "Partner recommendation", "reference": "ID reference", "figure": "Stated figure",
                   "negotiation": "Negotiation option", "action": "Controlled next action",
                   "authority": "Authority tripwire"}
+RECORD_KEYS = ("rationale", "justification")        # formal-record notes: belong to one exact set of inputs
+REVENUE_COLOR, COST_COLOR = "#2F6F67", "#B07A2E"
+EXAMPLE, CUSTOM = "Guided example", "Build your own quote"
+# Request widgets shown only in one path. Streamlit forgets a widget's value when the widget is not drawn,
+# so these keys are re-stated at the top of every run to keep both paths' values.
+PATH_KEYS = ("g_market", "g_country", "g_service")
+
+ss = st.session_state
 
 
 @st.cache_resource
@@ -70,21 +87,415 @@ def _sources():
 dataset, policy = _sources()
 
 
-def _apply_scenario(key: str) -> None:
-    sc = SCENARIOS_BY_KEY[key]
-    for field, wkey in WIDGET_KEYS.items():
-        st.session_state[wkey] = sc.inputs.get(field, "")
-    st.session_state["in_as_of"] = policy.as_of
-    st.session_state["active_scenario"] = key
+# ================================================================ state and callbacks
+def _new_request() -> None:
+    """Start a new request with the current values: nothing selected, only the first section open."""
+    ss["stage"] = 1
+    ss["selected"] = None
+    ss["notice"] = None
+    ss["neg_open"] = False
+    ss["ai_response"] = ""
+    for k in RECORD_KEYS:
+        ss.pop(k, None)
+
+
+def _load_market(key: str) -> None:
+    """Start a new request from a guided example: its stored sample values and the policy's quote date."""
+    sample = sample_request(key)
+    ss["g_mode"] = EXAMPLE
+    ss["g_market"] = key
+    ss["g_country"] = sample["country_code"]
+    ss["g_service"] = sample["service_id"]
+    ss["g_customer"] = sample.get("customer_id") or ""
+    ss["g_date"] = policy.as_of
+    ss["g_hours"] = int(sample["monthly_hours"])
+    ss["g_price"] = float(sample["customer_price_per_hour_eur"])
+    _new_request()
+
+
+def _market_changed() -> None:
+    _load_market(ss["g_market"])
+
+
+def _mode_changed() -> None:
+    # Back to the examples: reload the chosen example as a new request. To "Build your own quote": keep the
+    # current request (and any result) as the starting point; changing market or service then starts anew.
+    if ss["g_mode"] == EXAMPLE:
+        _load_market(ss["g_market"])
+
+
+def _reveal(stage: int, anchor: str) -> None:
+    ss["stage"] = max(ss["stage"], stage)
+    ss["_scroll"] = anchor
+
+
+def _choose(pid: str) -> None:
+    if pid != ss.get("selected"):
+        for k in RECORD_KEYS:
+            ss.pop(k, None)
+    ss["selected"] = pid
+    ss["notice"] = None
+    ss["stage"] = max(ss["stage"], 4)
+    ss["_scroll"] = "overview"
+
+
+def _open_negotiation() -> None:
+    ss["neg_open"] = True
+
+
+def _close_negotiation() -> None:
+    ss["neg_open"] = False
 
 
 def _clear_ai() -> None:
-    st.session_state["ai_response"] = ""
+    ss["ai_response"] = ""
+
+
+if "g_market" not in ss:
+    _load_market(OPENING_MARKET)
+for _k in PATH_KEYS:
+    ss[_k] = ss[_k]
+
+# ================================================================ engine run for the current inputs
+# Both paths build the same request from the same state, so they share one engine, one set of eligibility
+# checks, one overview and one negotiation panel.
+custom = ss["g_mode"] == CUSTOM
+market_key = ss["g_market"]
+request = build_request(ss["g_country"], ss["g_service"], ss["g_hours"], ss["g_price"], ss.get("g_customer"))
+as_of = ss.get("g_date") or policy.as_of
+market_name = dataset.markets[request["country_code"]].country_name
+labels = partner_labels(dataset, request["country_code"])
+fp = opportunity_fingerprint(request, as_of)
+
+
+def run_engine(selected=None, price=None, rationale=None):
+    inputs = request if price is None else {**request, "customer_price_per_hour_eur": str(price)}
+    return evaluate_opportunity(
+        inputs, dataset, policy, as_of=as_of, selected_partner_id=selected,
+        selection_rationale=ss.get("rationale") if rationale is None else rationale,
+        business_justification=ss.get("justification"))
+
+
+# An edit keeps the partner choice only while the engine still finds that partner eligible. Formal-record
+# notes (rationale, justification) are discarded on any edit because they were written for other figures.
+if ss.get("_fp") != fp:
+    if ss.get("_fp") is not None:
+        for k in RECORD_KEYS:
+            ss.pop(k, None)
+        kept, notice = reconcile_selection(ss.get("selected"), run_engine(), labels, policy)
+        if ss.get("selected") and not kept:
+            ss["notice"] = notice
+            ss["stage"] = min(ss["stage"], 3)
+            ss["neg_open"] = False
+        ss["selected"] = kept
+    ss["_fp"] = fp
+
+base = run_engine()
+default_id = base.default_recommendation.partner_id if base.default_recommendation else None
+chosen_id = ss.get("selected")
+engine_choice = chosen_id if chosen_id and chosen_id != default_id else None
+result = run_engine(engine_choice) if engine_choice else base
+chosen = next((s for s in result.eligible_ranked if s.partner_id == chosen_id), None) if chosen_id else None
+vi = result.validated_input
+explanation = get_explainer().explain(result)
+
+brief_id = briefing_id(fp, result.selected_scenario.partner_id if result.selected_scenario else None)
+ai_text = ss.get("ai_response") or ""
+ai_review = None
+if ai_text.strip():
+    ai_review = validate_ai_response(
+        ai_text, result, brief_id,
+        lambda pid, price: run_engine(pid, price, rationale="AI negotiation scenario (validation only)"))
+
+
+def name(pid: str) -> str:
+    return labels.get(pid, pid)
+
+
+# ================================================================ header and introduction
+st.markdown(BRAND_CSS, unsafe_allow_html=True)
+st.markdown(
+    '<div class="chord-band"><div class="top"><span><b>IEL<i>.</i></b> Intelligent Enterprise Lab · '
+    'Common Chord Global (fictional company)</span>'
+    f'<span>Synthetic data · scenario date {policy.as_of.isoformat()}</span></div>'
+    '<div class="row"><span class="t">chord<i>.</i></span>'
+    '<span class="s">Quote profit and margin calculator</span></div></div>',
+    unsafe_allow_html=True)
+
+st.markdown("## What does this deal earn?")
+st.markdown(
+    "Chord is a **quote profit and margin calculator** for Common Chord Global, a fictional company that "
+    "delivers services to its customers **through local partners**. The customer pays your company an hourly "
+    "price. Your company pays a local partner an hourly rate to do the work. The difference is what the deal "
+    "earns before other expenses.")
+with st.container(border=True):
+    st.markdown(
+        "**Your role.** You manage a customer account. The customer wants a recurring local "
+        "service. Find a partner who can deliver it, see what the deal earns and who must review it, then "
+        "prepare the decision record for that reviewer.")
+st.caption("**Rules, not AI, calculate every figure and decide which partners are eligible.** An outside AI "
+           "enters only if you choose the optional check in section 6, and it cannot change any figure.")
+
+# ================================================================ 1 · request
+st.subheader("1 · What does the customer need?", anchor="request")
+st.radio("How do you want to start?", (EXAMPLE, CUSTOM), key="g_mode", horizontal=True, on_change=_mode_changed,
+         help="Both use the same rules, partner checks, overview and negotiation panel.")
+if custom:
+    st.markdown(f"**Build your own quote.** Choose any of the {len(dataset.markets)} markets and "
+                f"{len(dataset.services)} services in Chord's synthetic dataset. Changing the market or the "
+                "service starts a new request; the hours, price and details below are kept.")
+else:
+    st.markdown("**First time here?** The Austrian request below is filled in. Press **Check partner eligibility** "
+                "to start. Afterwards, change one value and watch every figure update. Austria, Sweden and "
+                "Finland are guided examples; choose **Build your own quote** for any other market or service.")
+
+
+def control_row(widget, note: str) -> None:
+    left, right = st.columns([2, 3], vertical_alignment="center")
+    with left:
+        widget()
+    right.caption(note)
+
+
+if custom:
+    control_row(lambda: st.selectbox("Country", market_choices(dataset), key="g_country", on_change=_new_request,
+                                     format_func=lambda cc: dataset.markets[cc].country_name),
+                "Where the customer needs the service. The country decides which local partners Chord checks. "
+                "Changing it starts a new request.")
+    control_row(lambda: st.selectbox("Service", service_choices(dataset), key="g_service", on_change=_new_request,
+                                     format_func=lambda sid: dataset.services[sid].name),
+                "What the customer needs done. Each partner has a separate rate for each service. Changing it "
+                "starts a new request.")
+else:
+    control_row(lambda: st.selectbox("Country", MARKET_ORDER, key="g_market", format_func=MARKET_NAMES.get,
+                                     on_change=_market_changed),
+                "Where the customer needs the service. The country decides which local partners Chord checks. "
+                "Changing it starts a new request with that country's sample values.")
+control_row(lambda: st.number_input("Monthly hours", min_value=0, max_value=10000, step=1, key="g_hours"),
+            "How many hours of work the customer needs each month. One partner must have room for all of "
+            "them; Chord never splits a request.")
+control_row(lambda: st.number_input("Customer price per hour (€)", min_value=0.0, max_value=10000.0, step=1.0,
+                                    format="%.2f", key="g_price"),
+            "What the customer pays your company for each hour. Chord compares it with each partner's hourly "
+            "rate to work out what you earn.")
+
+service = dataset.services[request["service_id"]]
+if not custom:
+    st.caption(f"Service in this example: {service.name}, billed per hour each month.")
+customers = customer_choices(dataset)
+if ss.get("g_customer") not in customers:
+    ss["g_customer"] = ""
+with st.expander("More details: customer and quote date"):
+    control_row(lambda: st.selectbox("Customer (optional)", customers, key="g_customer",
+                                     format_func=lambda c: "No customer" if not c
+                                     else f"{dataset.customers[c].name} ({c})"),
+                "Recorded in the decision record for the reviewer. It does not change eligibility or any figure.")
+    control_row(lambda: st.date_input("Quote date", key="g_date", format="YYYY-MM-DD"),
+                "A partner's rate counts only if it is valid on this date. It starts at the synthetic scenario "
+                f"date, {long_date(policy.as_of)}; an earlier or later date can change who qualifies.")
+for e in result.errors:
+    if e.field:
+        st.error(e.message)
+if vi is not None:
+    billed = Decimal(vi.monthly_hours) * vi.customer_price_per_hour_eur
+    date_note = "" if as_of == policy.as_of else f" Quote date {long_date(as_of)}."
+    st.markdown(f"**{market_name} · {service.name} · {vi.monthly_hours} hours a month at "
+                f"{eur(vi.customer_price_per_hour_eur)}/hour.** The customer would pay **{eur(billed)}** a month."
+                + date_note)
+if ss["stage"] == 1:
+    st.button("Check partner eligibility", type="primary", on_click=_reveal, args=(2, "qualify"),
+              key="go_qualify")
+
+# ================================================================ 2 · screening
+eligible_ids = [s.partner_id for s in result.eligible_ranked]
+if ss["stage"] >= 2:
+    st.subheader("2 · Which partners qualify?", anchor="qualify")
+    if vi is None:
+        st.info("Complete the request in section 1 first; the message there says what is missing.")
+    else:
+        evals = sorted(result.partner_evaluations, key=lambda e: (not e.eligible, name(e.partner_id)))
+        n_ok = len(eligible_ids)
+        headline = ("No partner can take this request" if n_ok == 0 else "One partner can take this request"
+                    if n_ok == 1 else f"{n_ok} partners can take this request")
+        st.markdown(f"#### {headline}")
+        if n_ok == 0 and ss.get("notice"):
+            st.warning(ss["notice"])          # section 3 is not shown for a blocked request
+        st.caption(f"Chord checked all {len(evals)} local partners in {market_name} for this "
+                   f"{vi.monthly_hours}-hour monthly {service.name.lower()} request: active and verified, quality "
+                   f"at least {policy.min_quality}, a valid {service.name.lower()} rate on {long_date(as_of)}, "
+                   "and room for every hour.")
+        for ev in evals:
+            if ev.eligible:
+                with st.container(border=True):
+                    st.markdown(f"**{name(ev.partner_id)}** · qualifies  \nCan cover all {vi.monthly_hours} hours "
+                                f"({ev.monthly_capacity_hours} available a month). Verified, quality "
+                                f"{ev.quality_score}, valid rate {eur(ev.cost_per_hour_eur)}/hour.")
+        excluded = [ev for ev in evals if not ev.eligible]
+        if excluded:
+            st.markdown("**Why the other partners do not qualify**" if n_ok else
+                        "**What prevents each partner from qualifying**")
+            for ev in excluded:
+                with st.container(border=True):
+                    st.markdown(f"**{name(ev.partner_id)}** · does not qualify\n"
+                                + "\n".join(f"- {r}" for r in plain_reasons(ev, vi.monthly_hours, policy)))
+        if n_ok == 0:
+            hint = unblock_hint(result, labels)
+            st.error("**This request is blocked: no quote can be produced.** No partner passes every rule, so "
+                     "there is no delivery cost to calculate profit from."
+                     + (f"\n\n{hint}" if hint else "")
+                     + "\n\nTo go further, change the volume, the country or the service above. Verification, "
+                       "quality and rate issues have to be resolved by Partner Management.")
+        elif ss["stage"] == 2:
+            label = f"Review {name(eligible_ids[0])}" if n_ok == 1 else "Compare eligible partners"
+            st.button(label, type="primary", on_click=_reveal, args=(3, "choose"), key="go_choose")
+
+# ================================================================ 3 · choice
+if ss["stage"] >= 3 and vi is not None and not result.blocked:
+    st.subheader("3 · Which partner would you choose?", anchor="choose")
+    if ss.get("notice"):
+        st.warning(ss["notice"])
+    ranked = result.eligible_ranked
+    pick = name(ranked[0].partner_id)
+
+    def compare_table(rows):
+        metrics = [("Quality score", lambda s: str(s.quality_score)),
+                   ("Capacity a month", lambda s: f"{next(e for e in result.partner_evaluations if e.partner_id == s.partner_id).monthly_capacity_hours} h"),
+                   ("Partner rate per hour", lambda s: eur(s.financials.cost_per_hour_eur)),
+                   ("Monthly partner cost", lambda s: eur(s.financials.direct_cost_eur)),
+                   ("Monthly gross profit", lambda s: eur(s.financials.gross_profit_eur)),
+                   ("Gross margin", lambda s: fmt_pct(s.financials.margin_pct_exact)),
+                   ("Required reviewer", lambda s: s.approval.label)]
+        st.dataframe([{"": label, **{name(s.partner_id): fn(s) for s in rows}} for label, fn in metrics],
+                     hide_index=True, width="stretch")
+
+    if len(ranked) == 1:
+        st.markdown(f"**{pick} is the only partner that qualifies.** Check what it costs and earns, then choose "
+                    "it to see the full overview.")
+        compare_table(ranked)
+    else:
+        st.markdown(f"Compare the partners side by side. Chord's rules rank by quality first, so **{pick}** is "
+                    "the default pick; you may choose another one, and the decision record will ask why.")
+        compare_table(ranked)
+        st.caption(f"Quality is a fictional partner score (minimum {policy.min_quality}); it does not measure a "
+                   "customer outcome. Ranking: quality, then lower rate, then partner ID.")
+    cols = st.columns(min(len(ranked), 3))
+    for i, s in enumerate(sorted(ranked, key=lambda s: name(s.partner_id))):
+        is_sel = s.partner_id == chosen_id
+        cols[i % len(cols)].button(f"✓ {name(s.partner_id)} chosen" if is_sel else f"Choose {name(s.partner_id)}",
+                                   key=f"choose_{s.partner_id}", on_click=_choose, args=(s.partner_id,),
+                                   type="primary" if not chosen_id or is_sel else "secondary", width="stretch")
+
+# ================================================================ 4 · overview
+if chosen is not None and ss["stage"] >= 4:
+    st.subheader("4 · What does this deal earn?", anchor="overview")
+    ov = deal_overview(chosen)
+    f = chosen.financials
+    st.markdown(f"{name(chosen.partner_id)} · {market_name} · {service.name} · {f.monthly_hours} hours a month at "
+                f"{eur(f.price_per_hour_eur)}/hour" + ("" if as_of == policy.as_of else f" · quote date {long_date(as_of)}"))
+    sub = {"profit": f"{ov.margin} gross margin · {ov.reviewer}",
+           "break_even": f"{eur(Decimal(0))} monthly gross profit · {ov.margin} margin · {ov.reviewer}",
+           "loss": f"{ov.margin} gross margin · {ov.reviewer}"}[ov.outcome]
+    st.markdown(f'<div class="deal-card {ov.outcome}"><div class="lbl">{ov.headline}</div>'
+                f'<div class="amt">{ov.amount if ov.outcome != "break_even" else eur(Decimal(0))}</div>'
+                f'<div class="sub">{sub}</div></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="deal-bars" role="img" aria-label="Customer revenue '
+        f'{eur(ov.revenue)} and partner cost {eur(ov.cost)} a month, drawn on one scale">'
+        f'<div class="row"><span>Customer revenue a month</span><b>{eur(ov.revenue)}</b>'
+        f'<div class="track"><i style="width:{ov.revenue_width:.2f}%;background:{REVENUE_COLOR}"></i></div></div>'
+        f'<div class="row"><span>Partner cost a month</span><b>{eur(ov.cost)}</b>'
+        f'<div class="track"><i style="width:{ov.cost_width:.2f}%;background:{COST_COLOR}"></i></div></div>'
+        '<div class="scale">Both bars use the same scale; the gap between them is the gross profit or loss.</div>'
+        '</div>', unsafe_allow_html=True)
+    m = st.columns(3)
+    m[0].metric("Gross margin", ov.margin)
+    m[1].metric(ov.per_hour_label, ov.per_hour)
+    m[2].metric("Required reviewer", ov.reviewer)
+    if ov.outcome == "loss":
+        st.error(ov.sentence)
+    elif ov.outcome == "break_even":
+        st.warning(ov.sentence)
+    else:
+        st.markdown(ov.sentence)
+    points = negotiation_points(result, policy, lambda price: run_engine(engine_choice, price))
+    target = next((p for p in points if p.label.startswith("Company target")), None)
+    if target is not None:
+        st.markdown(f"**Price needed for target margin** ({policy.margin_target_pct}%) with {name(chosen.partner_id)}: "
+                    f"**{eur(target.price_per_hour_eur)}/hour**.")
+    st.button("Plan a negotiation", key="open_neg", on_click=_open_negotiation, icon=":material/handshake:")
+    st.caption("These figures come from Chord's rules engine for exactly the inputs above. Nothing is approved: "
+               f"the named reviewer decides. The decision record in section 7 checks readiness. {ANNUAL_NOTE}")
+
+    # ------------------------------------------------------------ negotiation side panel
+    @st.dialog("Plan your negotiation", width="medium", position="right", on_dismiss=_close_negotiation)
+    def negotiation_panel():
+        st.caption(f"{name(chosen.partner_id)} · {f.monthly_hours} hours a month · working quote "
+                   f"{eur(f.price_per_hour_eur)}/hour")
+        st.markdown("**Set your opening position**")
+        if target is not None:
+            gap = target.price_per_hour_eur - f.price_per_hour_eur
+            if gap > 0:
+                st.markdown(f"To reach the {policy.margin_target_pct}% target margin, ask for "
+                            f"**{eur(target.price_per_hour_eur)}/hour**, {eur(gap)}/hour above the working quote.")
+            else:
+                st.markdown(f"The working quote meets the {policy.margin_target_pct}% target margin. You have "
+                            f"{eur(-gap)}/hour of room before falling below it.")
+        st.markdown("**Test a customer counteroffer**")
+        cost = float(f.cost_per_hour_eur)
+        working = float(f.price_per_hour_eur)
+        high = float(target.price_per_hour_eur) if target else working
+        lo = float(int(max(0.0, min(cost * 0.85, working - 10))))
+        hi = float(int(max(high * 1.15, working + 10)) + 1)
+        trial_price = st.slider("Hypothetical price per hour (€)", min_value=lo, max_value=hi, value=working,
+                                step=0.5, format="€%.2f", key=f"trial_{fp}_{chosen.partner_id}")
+        t = counteroffer(run_engine(engine_choice, f"{Decimal(str(trial_price)):.2f}"), chosen.partner_id, chosen)
+        if t is None:
+            st.error("The engine cannot evaluate this price.")
+        else:
+            c = st.columns(3)
+            # ASCII sign so Streamlit colours and points the delta correctly (it ignores the Unicode minus).
+            delta = (f"{'-' if t.profit_change < 0 else '+'}{eur(abs(t.profit_change))} vs working quote"
+                     if t.profit_change else None)
+            c[0].metric("Monthly gross profit", eur(t.profit), delta=delta)
+            c[1].metric("Gross margin", t.margin)
+            c[2].metric("Review route", t.reviewer)
+            st.markdown(t.sentence)
+        st.caption(f"A trial only. The working quote stays at {eur(f.price_per_hour_eur)}/hour; change it in "
+                   "section 1 if the customer agrees.")
+        st.markdown("**Engine-verified price thresholds**")
+        st.dataframe([{"Price point": ("▶ " if p.is_current else "") + threshold_label(p.label),
+                       "Price / hour": eur(p.price_per_hour_eur),
+                       "Monthly gross profit": eur(p.financials.gross_profit_eur),
+                       "Margin": fmt_pct(p.financials.margin_pct_exact), "Review": p.approval.label,
+                       "Verified": "✓" if p.verified else "✗"} for p in points],
+                     hide_index=True, width="stretch")
+        st.caption("Each threshold is the lowest whole-cent price reaching that margin, recalculated by the engine "
+                   "for this partner.")
+        st.markdown("**If the customer holds the price**")
+        alts = lower_cost_alternatives(result, chosen.partner_id)
+        if alts:
+            for s, extra in alts:
+                st.markdown(f"- {name(s.partner_id)} also qualifies for this request at "
+                            f"{eur(s.financials.cost_per_hour_eur)}/hour and would add {eur(extra)} monthly gross "
+                            f"profit ({fmt_pct(s.financials.margin_pct_exact)} margin, {s.approval.label}). "
+                            f"Compare its quality score ({s.quality_score}) before switching.")
+        else:
+            st.markdown("No other partner that qualifies for this request costs less. Ask the partner whether it can "
+                        "reduce its rate.")
+        if st.button("Close panel", key="close_neg"):
+            _close_negotiation()
+            st.rerun()
+
+    if ss.get("neg_open"):
+        negotiation_panel()
+
+# ================================================================ 5–7 · depth (after a choice, or for a blocked request)
+show_depth = (chosen is not None and ss["stage"] >= 4) or (ss["stage"] >= 2 and result.blocked and vi is not None)
 
 
 def render_ai_review(rv) -> None:
-    """Render a validated AI response (Stage 4). Badges, banners and statuses use only Chord's fixed wording;
-    every AI-supplied string is shown as escaped Markdown, plain text or table data — never as a UI element."""
+    """Render a validated AI response. Badges and banners use only Chord's fixed wording; every AI-supplied
+    string is shown as escaped Markdown, plain text or table data — never as a UI element."""
     if rv.status == STALE:
         st.warning("**Not accepted — stale.** " + " ".join(md_escape(e) for e in rv.errors))
         return
@@ -108,7 +519,6 @@ def render_ai_review(rv) -> None:
         st.caption("Warning: " + md_escape(w))
     st.caption("Model declared by the response — unverified, shown as plain text:")
     st.text(rv.model_declared or "not declared")
-
     counts = rv.counts_by_category()
     st.markdown(f"**Claim checks by category** — {len(rv.validated)} validated · {len(rv.rejected)} rejected "
                 f"({len(rv.critical)} critical)")
@@ -116,19 +526,16 @@ def render_ai_review(rv) -> None:
                    "Rejected": v["rejected"]} for k, v in counts.items() if v["checked"]],
                  hide_index=True, width="stretch")
     st.caption("An **ID reference** is validated when the ID exists in this decision — including *excluded* "
-               "partners. It does not mean the partner is eligible: eligibility is checked separately by the "
-               "recommendation, figure, negotiation and next-action checks.")
+               "partners. It does not mean the partner is eligible.")
     with st.expander(f"Claim-by-claim results ({len(rv.claims)})", expanded=rv.status != CHECKS_PASSED):
         st.dataframe([{"Category": CLAIM_CATEGORY[c.category], "Result": c.status, "Severity": c.severity or "",
                        "Claim": c.claim, "Chord's check": c.detail} for c in rv.claims],
                      hide_index=True, width="stretch")
-
     if rv.status == REJECTED_RESPONSE:
         with st.expander("Quarantined AI text — rejected response, diagnostic only"):
             st.text("\n\n".join([rv.summary or ""] + [f"{k}: {x}" for k, v in rv.commentary.items() for x in v]
                                 + [f"{r['option']}: {r['rationale']}" for r in rv.negotiation_rationales]))
         return
-
     scenarios = rv.hypothetical_scenarios()
     if scenarios:
         st.markdown("**Engine recalculation of AI-proposed prices — hypothetical**")
@@ -136,8 +543,7 @@ def render_ai_review(rv) -> None:
                        "Revenue EUR": s["revenue_eur"], "Profit EUR/month": s["gross_profit_eur"],
                        "Margin %": s["margin_pct"], "Required review": s["approval"]} for s in scenarios],
                      hide_index=True, width="stretch")
-        st.caption("Every figure in this table was calculated by Chord's engine at the proposed price. "
-                   "Recalculation verifies the numbers — not the AI's reasoning for proposing them.")
+        st.caption("Every figure in this table was calculated by Chord's engine at the proposed price.")
     if rv.negotiation_rationales:
         st.markdown(":orange-badge[Unverified AI commentary] **AI rationale for the proposed prices**")
         st.dataframe([{"Proposal": r["option"], "AI rationale (unverified)": r["rationale"]}
@@ -156,405 +562,100 @@ def render_ai_review(rv) -> None:
             st.markdown(f"**{k.replace('_', ' ').capitalize()}**  \n" + "\n".join(f"- {md_escape(x)}" for x in items))
 
 
-if "in_market" not in st.session_state:
-    _apply_scenario("sweden")
-    st.session_state["in_customer"] = ""
-    st.session_state["active_scenario"] = None
+memo = decision_memo(result, explanation, ai_review)
+summary = decision_summary(result, explanation, ai_review)
+fname, payload = decision_record_download(result, explanation, ai_review=ai_review)
 
-# ================================================================ sidebar: opportunity inputs
-with st.sidebar:
-    st.markdown("### Opportunity")
-    st.caption("Demonstration scenarios")
-    cols = st.columns(len(SCENARIOS))
-    for col, sc in zip(cols, SCENARIOS):
-        col.button(SCENARIO_SHORT[sc.key], key=f"preset_{sc.key}", on_click=_apply_scenario, args=(sc.key,),
-                   help=f"{sc.title}: {sc.story}", width="stretch",
-                   type="primary" if st.session_state.get("active_scenario") == sc.key else "secondary")
-    customers = [""] + sorted(dataset.customers)
-    st.selectbox("Customer (optional)", customers, key="in_customer",
-                 format_func=lambda c: "No customer selected" if not c else
-                 f"{c} · {dataset.customers[c].name}",
-                 help="Display only — does not affect pricing or partner choice.")
-    st.selectbox("Target market", sorted(dataset.markets), key="in_market",
-                 format_func=lambda c: f"{dataset.markets[c].country_name} ({c})")
-    st.selectbox("Required service", sorted(dataset.services), key="in_service",
-                 format_func=lambda s: f"{dataset.services[s].name} ({s})",
-                 help="Recurring service billed per service hour, monthly, in EUR.")
-    st.number_input("Monthly service hours", min_value=0, step=1, key="in_hours",
-                    help="Whole service hours per month (no headcount conversion). Must fit one partner's capacity.")
-    st.text_input("Proposed price (EUR per service hour)", key="in_price",
-                  help="Exact decimal, max two decimal places, e.g. 100.00. Entered as text so the value is "
-                       "never altered by floating-point rounding.")
-    st.date_input("Applicable as-of date", key="in_as_of", format="YYYY-MM-DD",
-                  help=f"Rates apply only if valid on this date (inclusive). Default: synthetic scenario date "
-                       f"{policy.as_of.isoformat()}.")
-    errors_box = st.container()
-    st.caption("Synthetic data · fictional company · no external sending")
-
-raw = {field: st.session_state.get(wkey) for field, wkey in WIDGET_KEYS.items()}
-as_of: date = st.session_state.get("in_as_of") or policy.as_of
-
-# Stale-result prevention: partner choice, rationale and justification belong to one exact set of
-# inputs and are discarded when any input changes. Results are recalculated on every run.
-fp = opportunity_fingerprint(raw, as_of)
-if st.session_state.get("_fp") != fp:
-    for k in SELECTION_KEYS:
-        st.session_state.pop(k, None)
-    st.session_state["_fp"] = fp
-    active = SCENARIOS_BY_KEY.get(st.session_state.get("active_scenario") or "")
-    if active and any(str(raw.get(k) or "") != str(v) for k, v in active.inputs.items()):
-        st.session_state["active_scenario"] = None
-
-
-def run_engine(selected=None, price=None, rationale=None):
-    inputs = dict(raw) if price is None else {**raw, "customer_price_per_hour_eur": price}
-    return evaluate_opportunity(
-        inputs, dataset, policy, as_of=as_of, selected_partner_id=selected,
-        selection_rationale=st.session_state.get("rationale") if rationale is None else rationale,
-        business_justification=st.session_state.get("justification"))
-
-
-base = run_engine()
-chosen_id = st.session_state.get("selected_partner")
-if base.default_recommendation is None or chosen_id == base.default_recommendation.partner_id:
-    chosen_id = None
-result = run_engine(chosen_id) if chosen_id else base
-explanation = get_explainer().explain(result)
-sel = result.selected_scenario
-vi = result.validated_input
-
-# BYO AI: validated on every run against the CURRENT result, so an old response can never pass as current.
-brief_id = briefing_id(fp, sel.partner_id if sel else None)
-ai_text = st.session_state.get("ai_response") or ""
-ai_review = None
-if ai_text.strip():
-    ai_review = validate_ai_response(
-        ai_text, result, brief_id,
-        lambda pid, price: run_engine(pid, price, rationale="AI negotiation scenario (validation only)"))
-
-with errors_box:
-    for e in result.errors:
-        if e.field:   # field-level input problems only; opportunity-level blocks are shown in the main panel
-            st.error(f"**{FIELD_LABELS.get(e.field, 'Input')}:** {e.message}")
-    for w in result.warnings:
-        if w.startswith("Customer"):
-            st.warning(w)
-
-# ================================================================ header, context, status
-st.markdown(BRAND_CSS, unsafe_allow_html=True)
-st.markdown(
-    '<div class="chord-band"><div class="top"><span><b>IEL<i>.</i></b> Intelligent Enterprise Lab · '
-    'Common Chord Global (fictional enterprise)</span>'
-    f'<span>Synthetic data · scenario date {policy.as_of.isoformat()}</span></div>'
-    '<div class="row"><span class="t">chord<i>.</i></span>'
-    '<span class="s">Assess an opportunity: eligible partners, margin and the right human reviewer.</span></div>'
-    '<div class="crumb">Win business › Commercial decisions</div></div>',
-    unsafe_allow_html=True)
-st.caption("**Rules engine** establishes the facts and applies policy · **Explanations** are rule-based, or come "
-           "from your own AI by manual copy-and-paste · **People** decide and stay accountable.")
-
-# UX-048-050 (Sprint 4 section G): visible usage guide and plain-language reading of the results. Presentation only;
-# every figure shown below comes from the engine result already computed above.
-with st.container(border=True):
-    st.markdown(
-        "**What this helps you do:** check whether a customer request can be quoted, which service partner should "
-        "deliver it, how profitable it is and which person must review it.\n\n"
-        "**How to use it**\n"
-        "1. In the **Opportunity** panel on the left (on a phone, open it with **»** at the top left), press "
-        "**Sweden**, **Austria** or **Finland** to load a ready-made example.\n"
-        "2. Or change **Target market**, **Required service**, **Monthly service hours** or **Proposed price**. "
-        "Results update automatically; there is no run button.\n"
-        "3. Read the three status cards and the four figures below, then *What your results mean*.\n"
-        "4. Compare partners in the **Partner Intelligence** tab; test another price in **Negotiation**.")
-    with st.expander("Try this example · what Chord cannot tell you"):
-        st.markdown(
-            "**Try this example (tested):** press **Sweden** (100 hours of local operational support at EUR 100.00 "
-            "per hour). Expected: *Eligible for review*, partner P030, gross margin 32.00%, *Sales review*. "
-            "Then press **Austria**: margin 19.09% and *Finance review*. **Finland** shows a blocked request "
-            "with no eligible partner. To start again, press **Sweden**.\n\n"
-            "**What Chord cannot tell you:** it works on a fictional company's synthetic data and only the direct "
-            "partner cost is included, so the margin is not a full profit figure. It never approves a quote: "
-            "a person decides.")
-
-market = dataset.markets.get(str(raw.get("country_code") or "").upper())
-service = dataset.services.get(str(raw.get("service_id") or "").upper())
-ctx = [f"**{market.country_name} ({market.country_code})**" if market else "Market —",
-       f"{service.name} ({service.service_id})" if service else "Service —",
-       f"{raw.get('monthly_hours')} h/month", f"EUR {raw.get('customer_price_per_hour_eur') or '—'}/h",
-       f"as-of {as_of.isoformat()}"]
-if result.customer:
-    ctx.append(f"{result.customer['customer_id']} · {result.customer['name']}")
-st.markdown(" · ".join(ctx))
-
-status_cols = st.columns(3)
-for col, item in zip(status_cols, decision_status(result)):
-    with col.container(border=True):
-        st.caption(item.dimension)
-        st.badge(item.label, color=item.tone)
-        st.caption(item.detail)
-
-if result.blocked:
-    lines = [e.message for e in result.errors] + explanation.sections.get("Next actions", [])
-    st.error("**No quote can be produced — remediation required.**\n\n"
-             + "\n".join(f"- {md_escape(x)}" for x in lines))
-elif sel is not None:
-    f, a = sel.financials, sel.approval
-    m = st.columns(4)
-    m[0].metric("Monthly revenue (EUR)", f"{f.revenue_eur:,.2f}")
-    m[1].metric("Direct cost (EUR)", f"{f.direct_cost_eur:,.2f}")
-    m[2].metric("Gross profit (EUR)", f"{f.gross_profit_eur:,.2f}")
-    gap = f.margin_pct_exact - policy.margin_target_pct
-    m[3].metric("Gross margin", fmt_pct(f.margin_pct_exact),
-                delta=f"{gap.quantize(Decimal('0.01')):+} pp vs target")
-    st.caption(f"Displayed values are rounded. Policy thresholds ({policy.executive_below_pct}% / "
-               f"{policy.finance_below_pct}% / {policy.margin_target_pct}%) are applied to the exact margin "
-               f"{exact_margin_text(f.margin_pct_exact)}.")
-    if a.loss_warning:
-        st.error(f"**Loss-making deal:** direct cost exceeds revenue by {fmt_eur(-f.gross_profit_eur)} per month. "
-                 "Executive review and an explicit business justification are required before a decision memo "
-                 "can be produced.")
-        st.text_area("Business justification for loss-making deal (required)", key="justification",
-                     placeholder="e.g. strategic entry, time-limited, recovery plan…")
-    elif a.break_even_warning:
-        st.warning("**Break-even:** zero gross profit. Executive review required.")
-
-# UX-049: what the results mean, next to the results (values from the engine result above; nothing recalculated).
-with st.container(border=True):
-    st.markdown("**What your results mean**")
+if show_depth:
+    # ------------------------------------------------------------ 5 · how the rules decided
     if result.blocked:
+        st.subheader("5 · How Chord reached this result", anchor="rules")
         st.markdown(
-            "**No eligible partner, so no quote.** Chord could not find a partner allowed to deliver this request "
-            "under company policy (for example quality below the minimum, an expired or unverified rate, or not "
-            "enough capacity). An unsuitable partner means: do not quote yet.\n\n"
-            "**Next:** open **Excluded partners** in the **Partner Intelligence** tab to see each reason, resolve "
-            "it with Partner Management (or change the inputs), then check again.")
-    elif sel is not None:
-        f, a = sel.financials, sel.approval
-        n_ok = len(partner_comparison(result))
-        st.markdown(
-            f"- **Monthly revenue** EUR {f.revenue_eur:,.2f}: hours × proposed price, what the customer pays.\n"
-            f"- **Direct cost** EUR {f.direct_cost_eur:,.2f}: what partner {sel.partner_id} charges for those hours, "
-            "the only cost included in this model.\n"
-            f"- **Gross profit** EUR {f.gross_profit_eur:,.2f}: revenue minus direct cost.\n"
-            f"- **Gross margin** {fmt_pct(f.margin_pct_exact)}: gross profit as a share of revenue. The company "
-            f"target is {policy.margin_target_pct}%.\n"
-            f"- **Eligible vs ranked:** {n_ok} partner(s) passed every eligibility check (country and service, "
-            f"verified and active, quality at least {policy.min_quality}, a valid rate on the date, enough capacity). "
-            "Among those, Chord recommends the highest quality first, then the lowest rate, so the recommended "
-            "partner is not always the most profitable one.\n"
-            f"- **Who reviews:** the margin decides. Below {policy.executive_below_pct}% goes to Executive review, "
-            f"{policy.executive_below_pct}% to below {policy.finance_below_pct}% to Finance review, "
-            f"{policy.finance_below_pct}% or more to Sales review. This quote needs **{a.label}**.\n\n"
-            "**Nothing is approved.** The named reviewer decides. **Next:** compare alternatives in **Partner "
-            "Intelligence**, or try another price in **Negotiation**.")
+            "Tested rules, not AI, screened every partner against the eligibility policy. Because none passed, "
+            "the rules stopped before any revenue, cost, margin or reviewer was calculated; the checks below show "
+            "which ones did not run.")
     else:
-        st.markdown("Complete the inputs in the **Opportunity** panel; the messages there say what is missing.")
+        st.subheader("5 · How Chord reached these figures", anchor="rules")
+        st.markdown(
+            "Tested rules, not AI, did all of the work above: they screened every partner, ranked the eligible ones "
+            f"(quality first), calculated revenue, cost, profit and margin with exact decimals, and chose the "
+            f"reviewer from the margin: below {policy.executive_below_pct}% Executive review, below "
+            f"{policy.finance_below_pct}% Finance review, otherwise Sales review. The company target is "
+            f"{policy.margin_target_pct}%.")
+    with st.expander("Rule-based explanation (no AI)"):
+        st.badge("Rule-based explanation — no live AI", color="gray")
+        for heading, items in explanation.sections.items():
+            st.markdown(f"**{heading}**  \n" + "\n".join(f"- {md_escape(x)}" for x in items))
+    with st.expander("Governance checks"):
+        st.caption("Outcomes are copied from the engine. Checks that did not run are shown as 'not performed', "
+                   "never as passed.")
+        st.dataframe([{"Area": r.group, "Check": r.item, "Outcome": OUTCOME_MARK.get(r.outcome, r.outcome),
+                       "Detail": r.detail} for r in governance_rows(result)], hide_index=True, width="stretch")
+        meta = governance_metadata(result, explanation)
+        meta["AI interpretation"] = ("None imported" if ai_review is None else
+                                     f"{ai_review.label} · {len(ai_review.validated)} validated, "
+                                     f"{len(ai_review.rejected)} rejected (manual BYO AI)")
+        st.dataframe([{"Item": k, "Value": v} for k, v in meta.items()], hide_index=True, width="stretch")
+    with st.expander("Partner labels and record IDs"):
+        st.caption("The page says Partner 1, Partner 2 … The engine, the AI briefing and the decision record use "
+                   "the canonical IDs below.")
+        st.dataframe([{"Label": labels[pid], "Partner ID": pid, "Fictional name": dataset.partners[pid].name}
+                      for pid in labels], hide_index=True, width="stretch")
 
-# ================================================================ detail tabs
-t_partner, t_ai, t_neg, t_gov, t_record, t_about = st.tabs(
-    ["Partner Intelligence", "AI Insights", "Negotiation", "Governance", "Decision Record", "About Chord"])
-
-# ---------------------------------------------------------------- Partner Intelligence
-with t_partner:
-    evals = {p.partner_id: p for p in result.partner_evaluations}
-    comparison = partner_comparison(result)
-    if comparison:
-        d = result.default_recommendation
-        chart_df = pd.DataFrame([{
-            "Partner": f"{r.partner_id} · quality {r.quality_score}", "Margin %": float(r.margin_pct),
-            "Approval": r.approval, "Monthly gross profit (EUR)": float(r.gross_profit_eur)} for r in comparison])
-        lo = min(0.0, chart_df["Margin %"].min() - 5)
-        hi = max(40.0, chart_df["Margin %"].max() + 5)
-        bars = alt.Chart(chart_df).mark_bar().encode(
-            x=alt.X("Margin %:Q", scale=alt.Scale(domain=[lo, hi]), title="Gross margin %"),
-            y=alt.Y("Partner:N", sort=None, title=None, scale=alt.Scale(paddingInner=0.35)),
-            color=alt.Color("Approval:N", scale=alt.Scale(domain=list(APPROVAL_COLORS),
-                                                          range=list(APPROVAL_COLORS.values())),
-                            legend=alt.Legend(orient="bottom", title="Required approval")),
-            tooltip=["Partner", "Margin %", "Monthly gross profit (EUR)", "Approval"])
-        lines = pd.DataFrame({"Threshold": [float(policy.executive_below_pct), float(policy.finance_below_pct),
-                                            float(policy.margin_target_pct)]})
-        rules = alt.Chart(lines).mark_rule(strokeDash=[4, 3], color="#142D30").encode(
-            x="Threshold:Q", tooltip=["Threshold"])
-        st.markdown("**Quality vs profitability** — eligible partners in quality-first order")
-        st.altair_chart(bars + rules, width="stretch", height=110 + 44 * len(chart_df))
-        st.caption(f"Dashed lines: executive review below {policy.executive_below_pct}%, finance review below "
-                   f"{policy.finance_below_pct}%, company target {policy.margin_target_pct}%.")
-
-        st.dataframe([{
-            "Partner": f"{r.partner_id} · {r.role}",
-            "Quality": f"{r.quality_score} ({r.quality_delta:+d})" if r.role != "System recommendation" else str(r.quality_score),
-            "Rate EUR/h": f"{r.cost_per_hour_eur:.2f}",
-            "Capacity h (headroom)": f"{evals[r.partner_id].monthly_capacity_hours} "
-                                     f"({evals[r.partner_id].monthly_capacity_hours - vi.monthly_hours})",
-            "Profit EUR/month": f"{r.gross_profit_eur:,.2f}",
-            "Margin": fmt_pct(r.margin_pct),
-            "Δ profit/month": "—" if r.role == "System recommendation" else f"{r.profit_delta_eur:+,.2f}",
-            "Δ margin pp": "—" if r.role == "System recommendation" else f"{r.margin_pp_delta.quantize(Decimal('0.01')):+}",
-            "Δ projected annual profit": "—" if r.role == "System recommendation" else f"{r.annual_profit_delta_eur:+,.2f}",
-            "Approval": r.approval if r.approval_change == "—" else f"{r.approval} (change)",
-        } for r in comparison], hide_index=True, width="stretch")
-        st.caption(f"Differences are versus the system recommendation. {ANNUAL_NOTE}")
-
-        options = [r.partner_id for r in comparison]
-        labels = {r.partner_id: f"{r.partner_id} · quality {r.quality_score} · {fmt_pct(r.margin_pct)} · {r.approval}"
-                                + (" — system recommendation" if r.role == "System recommendation" else "")
-                  for r in comparison}
-        # Keep the widget's value valid for the current options (otherwise the browser shows no selection).
-        if st.session_state.get("selected_partner") not in options:
-            st.session_state["selected_partner"] = options[0]
-        left, right = st.columns([3, 2], gap="large")
-        with left:
-            st.radio("Partner for this decision (human selection)", options, key="selected_partner",
-                     format_func=labels.get,
-                     help="Strict quality-first ranking is the default. Choosing an alternative requires a rationale; "
-                          "the engine recalculates financials and approval.")
-            h = result.human_selection
-            if h and h.differs_from_default:
-                st.text_area("Selection rationale (required)", key="rationale",
-                             placeholder="Why choose this partner over the system recommendation?")
-        with right:
-            with st.container(border=True):
-                st.caption("System recommendation")
-                st.markdown(f"**{d.partner_id} · {d.partner_name}**  \n{fmt_pct(d.financials.margin_pct_exact)} · "
-                            f"{d.approval.label}")
-                st.caption("Human selection")
-                if h and h.differs_from_default and sel:
-                    st.markdown(f"**{sel.partner_id} · {sel.partner_name}**  \n"
-                                f"{fmt_pct(sel.financials.margin_pct_exact)} · {sel.approval.label}")
-                    if not h.rationale:
-                        st.badge("Rationale required", color="orange")
-                else:
-                    st.markdown("None — system recommendation in use")
-
-    excluded = result.excluded_partners
-    if excluded:
-        with st.expander(f"Excluded partners ({len(excluded)})", expanded=result.blocked):
-            st.dataframe([{
-                "Partner": f"{p.partner_id} · {p.partner_name}", "Quality": p.quality_score,
-                "Capacity (h)": p.monthly_capacity_hours, "Rates considered": ", ".join(p.candidate_rate_ids) or "—",
-                "Exclusion reasons": "; ".join(r.message for r in p.exclusion_reasons),
-            } for p in excluded], hide_index=True, width="stretch")
-    elif not result.partner_evaluations:
-        st.info("No partners screened — resolve the input issues in the sidebar first.")
-
-# ---------------------------------------------------------------- AI Insights
-with t_ai:
-    with st.container(border=True):
-        st.markdown("**How to read this tab — six kinds of information**")
-        legend = st.columns(3)
-        legend[0].markdown(":blue-badge[Deterministic fact] engine-calculated, tested\n\n"
-                           ":gray-badge[Rule-based explanation] scripted, no AI")
-        legend[1].markdown(":violet-badge[Imported AI interpretation] pasted by you\n\n"
-                           ":green-badge[Validated claim] checked or recalculated by the engine")
-        legend[2].markdown(":orange-badge[Unverified AI commentary] read critically\n\n"
-                           ":red-badge[Human decision] selection, rationale, approval")
-
-    st.markdown("#### Rule-based explanation")
-    st.badge("Rule-based explanation — no live AI", color="gray")
-    for heading, items in explanation.sections.items():
-        st.markdown(f"**{heading}**  \n" + "\n".join(f"- {md_escape(x)}" for x in items))
-
-    st.divider()
-    st.markdown("#### Bring your own AI — manual, model-independent")
-    st.info("Chord **does not connect to any AI service** and uses no API key. You carry the briefing to the "
-            "assistant you already use (Claude, ChatGPT, Gemini…) and paste its JSON reply back. Chord then "
-            "checks every structured claim against the engine. The reply can never change eligibility, "
-            "figures or approvals.")
-    s1, s2 = st.columns(2, gap="large")
-    with s1:
+    # ------------------------------------------------------------ 6 · optional AI check
+    st.subheader("6 · Optional: check advice from your own AI", anchor="ai")
+    st.info("**This is the only place an outside AI's response enters Chord:** the JSON reply you paste in step 3 "
+            "below. Chord does not connect to any AI service and uses no API key. It checks every structured claim "
+            "against the engine; the reply can never change eligibility, figures or the reviewer.")
+    a1, a2 = st.columns(2, gap="large")
+    with a1:
         st.markdown("**Step 1 · Copy the briefing**")
-        st.caption(f"Briefing ID `{brief_id}` — tied to the current inputs and partner selection.")
+        st.caption(f"Briefing ID `{brief_id}`, tied to the current inputs and partner choice. It uses record IDs.")
         briefing = build_briefing(result, brief_id, policy)
         with st.expander("Show briefing (copy icon top-right)"):
             st.code(briefing, language="markdown", wrap_lines=True)
         st.download_button("Download briefing (.md)", briefing, file_name=f"chord_briefing_{brief_id}.md",
                            mime="text/markdown", key="dl_briefing")
-        st.markdown("**Step 2 · Paste it into your AI assistant** in its normal interface and ask it to answer "
-                    f"with JSON only (schema `{RESPONSE_SCHEMA_VERSION}`).")
-    with s2:
-        st.markdown("**Step 3 · Paste the AI's JSON reply**")
-        st.text_area("AI response (JSON)", key="ai_response", height=180,
+        st.markdown("**Step 2 · Paste it into your AI assistant** and ask it to answer with JSON only "
+                    f"(schema `{RESPONSE_SCHEMA_VERSION}`).")
+    with a2:
+        st.markdown("**Step 3 · Paste the AI's JSON reply here**")
+        st.text_area("AI response (JSON)", key="ai_response", height=160,
                      placeholder='{"schema_version": "' + RESPONSE_SCHEMA_VERSION + '", "briefing_id": "…", …}')
         b1, b2 = st.columns(2)
         b1.button("Validate response", key="ai_validate", type="primary", width="stretch")
         b2.button("Clear", key="ai_clear", on_click=_clear_ai, width="stretch")
-
     if ai_review is not None:
         st.markdown("**Step 4 · Chord's validation**")
         render_ai_review(ai_review)
 
-# ---------------------------------------------------------------- Negotiation
-with t_neg:
-    points = negotiation_points(result, policy, lambda price: run_engine(chosen_id, price))
-    if not points:
-        st.info("Negotiation analysis needs an eligible partner. Resolve the blocking issues first.")
-    else:
-        st.markdown(f"**Price points for {sel.partner_id} · {sel.partner_name}** "
-                    f"(rate EUR {sel.financials.cost_per_hour_eur:.2f}/h, {vi.monthly_hours} h/month)")
-        st.dataframe([{
-            "Price point": ("▶ " if p.is_current else "") + p.label,
-            "Price EUR/h": f"{p.price_per_hour_eur:.2f}",
-            "Δ price/h": "—" if p.is_current else f"{p.price_change_eur:+.2f}",
-            "Margin": fmt_pct(p.financials.margin_pct_exact),
-            "Approval": p.approval.label,
-            "Profit EUR/month": f"{p.financials.gross_profit_eur:,.2f}",
-            "Δ profit/month": "—" if p.is_current else f"{p.profit_change_eur:+,.2f}",
-            "Δ projected annual profit": "—" if p.is_current else f"{p.annual_profit_change_eur:+,.2f}",
-            "Engine-verified": "✓" if p.verified else "✗",
-        } for p in points], hide_index=True, width="stretch")
-        st.caption("Each threshold price is the lowest whole-cent price reaching that margin, recalculated and "
-                   f"verified by the engine for this partner. {ANNUAL_NOTE}")
-        st.markdown("**What-if price** — explore without changing the decision")
-        wp = st.text_input("What-if price (EUR per service hour)", key="whatif_price", placeholder="e.g. 105.00")
-        if wp:
-            r_w = run_engine(chosen_id, wp)
-            sc_w = next((s for s in r_w.eligible_ranked if s.partner_id == sel.partner_id), None)
-            if r_w.blocked or sc_w is None:
-                st.error("; ".join(e.message for e in r_w.errors) or "Not evaluable")
-            else:
-                fw = sc_w.financials
-                w = st.columns(3)
-                w[0].metric("Margin", fmt_pct(fw.margin_pct_exact),
-                            delta=f"{(fw.margin_pct_exact - sel.financials.margin_pct_exact).quantize(Decimal('0.01')):+} pp")
-                w[1].metric("Profit EUR/month", f"{fw.gross_profit_eur:,.2f}",
-                            delta=f"{fw.gross_profit_eur - sel.financials.gross_profit_eur:+,.2f}")
-                w[2].metric("Approval", sc_w.approval.label)
-
-# ---------------------------------------------------------------- Governance
-with t_gov:
-    st.caption("Outcomes are copied from the engine. Checks that did not run are shown as 'not performed', "
-               "never as passed.")
-    st.dataframe([{"Area": r.group, "Check": r.item, "Outcome": OUTCOME_MARK.get(r.outcome, r.outcome),
-                   "Detail": r.detail} for r in governance_rows(result)], hide_index=True, width="stretch")
-    meta = governance_metadata(result, explanation)
-    meta["AI interpretation"] = ("None imported" if ai_review is None else
-                                 f"{ai_review.label} · {len(ai_review.validated)} validated, "
-                                 f"{len(ai_review.rejected)} rejected (manual BYO AI)")
-    with st.expander("Policy, data snapshot and review metadata"):
-        st.dataframe([{"Item": k, "Value": v} for k, v in meta.items()], hide_index=True, width="stretch")
-
-# ---------------------------------------------------------------- Decision Record
-# The memo, summary and record apply their own rules: no AI free text; only validated controlled-action labels
-# and engine-recalculated prices from a non-rejected response. The diagnostic record keeps the rest, labelled.
-memo = decision_memo(result, explanation, ai_review)
-summary = decision_summary(result, explanation, ai_review)
-fname, payload = decision_record_download(result, explanation, ai_review=ai_review)
-with t_record:
+    # ------------------------------------------------------------ 7 · formal decision record
+    st.subheader("7 · Formal decision record", anchor="record")
+    st.markdown("The record is what a reviewer receives. Chord's readiness checks decide when it can be produced; "
+                "any note the policy requires is collected here, not before the overview.")
+    h = result.human_selection
+    if h and h.differs_from_default:
+        st.text_area(f"Why {name(chosen.partner_id)} instead of {name(default_id)}, the quality-first pick? "
+                     "(required)", key="rationale",
+                     placeholder="e.g. the customer's budget cap; quality 87 meets the requirement")
+    if result.selected_scenario is not None and result.selected_scenario.approval.loss_warning:
+        st.text_area("Business justification for a loss-making deal (required)", key="justification",
+                     placeholder="e.g. strategic entry, time-limited, recovery plan")
     if memo.available:
+        st.success(f"Ready for human review. {HUMAN_REVIEW_STATUS}.")
         with st.container(border=True):
             st.markdown("### Commercial decision memo")
-            st.caption(f"Draft for internal review · {HUMAN_REVIEW_STATUS} · synthetic data")
+            st.caption(f"Draft for internal review · {HUMAN_REVIEW_STATUS} · synthetic data · record IDs")
             for heading, body in memo.sections:
                 st.markdown(f"#### {heading}")
                 st.markdown(body)
     else:
         st.warning("**Decision memo withheld** until these are resolved:\n\n"
                    + "\n".join(f"- {md_escape(b)}" for b in memo.blockers))
-    c1, c2 = st.columns(2)
-    c1.download_button("Download decision record (JSON)", payload, file_name=fname, mime="application/json",
+    r1, r2 = st.columns(2)
+    r1.download_button("Download decision record (JSON)", payload, file_name=fname, mime="application/json",
                        key="dl_record", width="stretch")
-    with c2.popover("Copy plain-text summary", width="stretch"):
+    with r2.popover("Copy plain-text summary", width="stretch"):
         if summary.available:
             st.code(summary.text, language=None, wrap_lines=True)
         else:
@@ -564,54 +665,50 @@ with t_record:
                     f"engine `{result.engine_version}` · briefing `{brief_id}`")
         st.code(payload, language="json")
 
-# ---------------------------------------------------------------- About
-with t_about:
+with st.expander("About Chord and its limits"):
     st.markdown(f"""
-#### About Chord
-**The company and the problem.** Common Chord Global (CCG) is a *fictional* Berlin-based B2B services company
-helping mid-market firms operate in 15 European markets through 50 local partners. Quoting recurring local
-services depends on scattered partner, rate, capacity and policy information, which slows quotes and makes
-pricing and approvals inconsistent. Chord brings that into one evidence-backed decision workspace.
+**The company.** Common Chord Global is a *fictional* Berlin-based services company that delivers recurring local
+services in 15 European markets through 50 local partners. All companies, partners, rates and customers are synthetic.
 
-**Deterministic core, interpretive edge.**
-- *Deterministic core* — tested code validates inputs and data, screens partners, ranks them quality-first,
-  calculates revenue, cost, profit and margin with exact decimals, and routes approvals by policy.
-- *Interpretive edge* — explanation of implications, risks and trade-offs: a **rule-based explanation (no live AI)**,
-  plus an optional **bring-your-own-AI** exchange: you take a structured briefing to any AI assistant and paste the
-  reply back; Chord validates it against the engine. No API, no key, no vendor lock-in.
-- *Humans* select partners, justify exceptions and approve. Chord never grants approval or sends anything.
+**Deterministic core, interpretive edge.** Tested code validates inputs, screens partners, ranks them quality-first,
+calculates revenue, cost, profit and margin with exact decimals, and routes the review by policy. Explanations are
+rule-based. An optional bring-your-own-AI exchange lets you take a structured briefing to any assistant and paste the
+reply back for validation. No API, no key. People choose partners, justify exceptions and approve.
 
-**Context engineering and harness engineering.** Context engineering means giving a model only validated facts,
-policies, IDs and allowed options. Harness engineering means the surrounding controls — schemas, ID checks,
-deterministic recalculation, stale-response detection, fallbacks and tests — that keep AI output grounded and
-auditable. Chord builds the harness first, so AI can add value without being trusted blindly.
-
-**Human oversight.** Every outcome is pending authorized human review. Choosing an alternative partner requires a
-rationale; loss-making deals require a business justification before a decision memo is produced.
-
-**Synthetic data.** All companies, partners, rates and customers are fictional. Business targets
-(e.g. {policy.margin_target_pct}% gross margin) are illustrative assumptions, not measured results.
-
-| Capability | Status |
-|---|---|
-| Eligibility, ranking, financials, approval routing, governance checks | Implemented (deterministic) |
-| Partner comparison, human selection with rationale, negotiation price points | Implemented (engine-verified) |
-| Decision memo, plain-text summary, JSON decision record | Implemented |
-| Rule-based commercial explanation | Implemented — no live AI |
-| Bring-your-own-AI briefing and validated response import | Implemented — manual transfer, no API |
-| Local model option (e.g. Ollama) | Planned, not installed |
-| CRM, authentication, live partner data, database, approval workflow | Out of scope |
-
-**Current limitations.** Local prototype; synthetic snapshot data; EUR only; partner charges are the only direct
-cost; static capacity snapshot; no order splitting; no authentication. Free-text AI commentary is not verified.
+**Limits.** Only the direct partner cost is included, so the margin is a gross figure, not full profit. Targets
+(e.g. {policy.margin_target_pct}% gross margin) are illustrative. Static capacity snapshot, EUR only, no order
+splitting, no authentication. Chord never approves a quote.
 """)
 
+# Scroll a newly revealed section into view (presentation only; runs once per reveal).
+anchor = ss.pop("_scroll", None)
+if anchor:
+    st.html(f"""<script>
+// Wait until the rerun has finished drawing (layout stable), then bring the new section's heading into view.
+(function () {{
+  var tries = 0, last = null;
+  function step() {{
+    var doc = document, el = doc.getElementById("{anchor}");
+    var top = el ? el.getBoundingClientRect().top + window.scrollY : null;
+    if (el && top === last) {{ el.scrollIntoView({{behavior: "smooth", block: "start"}}); return; }}
+    last = top;
+    if (++tries < 30) setTimeout(step, 120);
+  }}
+  setTimeout(step, 120);
+}})();
+</script>""", unsafe_allow_javascript=True)
+
 # Read-only snapshot for automated UI tests (overwritten every run; never read by the app).
-st.session_state["_view"] = {
-    "fp": fp, "status": result.status,
-    "default": result.default_recommendation.partner_id if result.default_recommendation else None,
-    "selected": sel.partner_id if sel else None, "review_ready": result.review_ready,
-    "summary": summary.text, "memo_available": memo.available, "record": payload,
+ss["_view"] = {
+    "fp": fp, "status": result.status, "stage": ss["stage"], "mode": ss["g_mode"], "market": market_key,
+    "country": request["country_code"], "service": request["service_id"], "as_of": as_of.isoformat(),
+    "customer": request["customer_id"], "labels": dict(labels),
+    "default": default_id, "chosen": chosen.partner_id if chosen else None,
+    "selected": result.selected_scenario.partner_id if result.selected_scenario else None,
+    "review_ready": result.review_ready, "review_blockers": list(result.review_blockers),
+    "profit": str(chosen.financials.gross_profit_eur) if chosen else None,
+    "margin": fmt_pct(chosen.financials.margin_pct_exact) if chosen else None,
+    "notice": ss.get("notice"), "summary": summary.text, "memo_available": memo.available, "record": payload,
     "briefing_id": brief_id, "ai_status": ai_review.status if ai_review else None,
     "ai_validated": len(ai_review.validated) if ai_review else 0,
     "ai_rejected": len(ai_review.rejected) if ai_review else 0,
