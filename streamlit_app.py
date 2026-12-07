@@ -613,9 +613,11 @@ if show_depth:
 
     # ------------------------------------------------------------ 6 · optional AI check
     st.subheader("6 · Optional: check advice from your own AI", anchor="ai")
-    st.info("**This is the only place an outside AI's response enters Chord:** the JSON reply you paste in step 3 "
-            "below. Chord does not connect to any AI service and uses no API key. It checks every structured claim "
-            "against the engine; the reply can never change eligibility, figures or the reviewer.")
+    st.info("**An outside AI's response enters Chord in two places only:** the customer counteroffer review in "
+            "*Plan a negotiation* (section 4), and the JSON reply you paste in step 3 below. The hosted app connects "
+            "to no AI service and uses no API key. In the counteroffer review you confirm the terms the AI read from "
+            "the email before the engine prices them; here, Chord checks every structured claim against the engine. "
+            "Neither can change eligibility, the working quote's figures or the reviewer.")
     a1, a2 = st.columns(2, gap="large")
     with a1:
         st.markdown("**Step 1 · Copy the briefing**")

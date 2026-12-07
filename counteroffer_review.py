@@ -116,8 +116,10 @@ def panel(quote, chosen, dataset, policy, as_of, fingerprint):
         else:
             f=trial.financials
             heading={"upper limit":"At the stated maximum","estimate":"At estimated usage","conditional commitment":"If the price and volume are agreed","firm commitment":"At the stated volume"}[data["volume_type"]]
-            st.metric(heading+" · monthly gross profit",eur(f.gross_profit_eur),
-                      delta=eur(f.gross_profit_eur-chosen.financials.gross_profit_eur)+" vs working quote")
+            change = f.gross_profit_eur-chosen.financials.gross_profit_eur
+            # ASCII sign so Streamlit colours and points the delta correctly (it ignores the Unicode minus).
+            delta = f"{'-' if change < 0 else '+'}{eur(abs(change))} vs working quote" if change else None
+            st.metric(heading+" · monthly gross profit",eur(f.gross_profit_eur),delta=delta)
             st.write(f"{f.monthly_hours} h × {eur(f.price_per_hour_eur)} per hour · {fmt_pct(f.margin_pct_exact)} gross margin · {trial.approval.label}.")
             if data["volume_type"]=="upper limit":
                 st.info("The customer gave a ceiling. Minimum monthly profit remains unknown.")
