@@ -10,6 +10,9 @@ Run:  .venv\\Scripts\\python.exe -m streamlit run streamlit_app.py
 from __future__ import annotations
 
 from decimal import Decimal
+import json
+from counteroffer_review import panel as counteroffer_panel
+from tempo.routing import route
 
 import streamlit as st
 
@@ -234,7 +237,7 @@ with st.container(border=True):
         "service. Find a partner who can deliver it, see what the deal earns and who must review it, then "
         "prepare the decision record for that reviewer.")
 st.caption("**Rules, not AI, calculate every figure and decide which partners are eligible.** An outside AI "
-           "enters only if you choose the optional check in section 6, and it cannot change any figure.")
+           "helps interpret counteroffers and can offer advice in section 6. The engine calculates every figure.")
 
 # ================================================================ 1 · request
 st.subheader("1 · What does the customer need?", anchor="request")
@@ -440,7 +443,8 @@ if chosen is not None and ss["stage"] >= 4:
             else:
                 st.markdown(f"The working quote meets the {policy.margin_target_pct}% target margin. You have "
                             f"{eur(-gap)}/hour of room before falling below it.")
-        st.markdown("**Test a customer counteroffer**")
+        counteroffer_panel(request, chosen, dataset, policy, as_of, fp)
+        st.markdown("**Test a price manually**")
         cost = float(f.cost_per_hour_eur)
         working = float(f.price_per_hour_eur)
         high = float(target.price_per_hour_eur) if target else working
@@ -565,6 +569,11 @@ def render_ai_review(rv) -> None:
 memo = decision_memo(result, explanation, ai_review)
 summary = decision_summary(result, explanation, ai_review)
 fname, payload = decision_record_download(result, explanation, ai_review=ai_review)
+if show_depth:
+    with st.expander("Who reviews this working quote?"):
+        st.caption("Simulated follow-up using Tempo routing rules.")
+        for task in route(json.loads(payload)):
+            st.write(f"**{task.owner}** — {task.title}")
 
 if show_depth:
     # ------------------------------------------------------------ 5 · how the rules decided
