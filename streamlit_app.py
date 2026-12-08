@@ -216,6 +216,7 @@ def name(pid: str) -> str:
 
 
 # ================================================================ header and introduction
+st.markdown('<a href="https://scottdavis.de/iel-portfolio/" target="_top" style="display:inline-block;padding:.55rem .85rem;margin:.5rem 0;border:1px solid #78938b;border-radius:6px;background:#fff;color:#173e3c;text-decoration:none;font-weight:600">← Back to Lab portfolio</a>', unsafe_allow_html=True)
 st.markdown(BRAND_CSS, unsafe_allow_html=True)
 st.markdown(
     '<div class="chord-band"><div class="top"><span><b>IEL<i>.</i></b> Intelligent Enterprise Lab · '
@@ -486,7 +487,7 @@ if chosen is not None and ss["stage"] >= 4:
         else:
             st.markdown("No other partner that qualifies for this request costs less. Ask the partner whether it can "
                         "reduce its rate.")
-        if st.button("Close panel", key="close_neg"):
+        if st.button("← Back to the deal overview", key="close_neg"):
             _close_negotiation()
             st.rerun()
 
