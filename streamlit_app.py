@@ -60,6 +60,7 @@ BRAND_CSS = """
 .deal-bars .track i {display:block; height:18px; print-color-adjust:exact; -webkit-print-color-adjust:exact;}
 .deal-bars .scale {font-size:.8rem; color:#5B6B66;}
 [data-testid="stMetricValue"] {font-size:1.35rem; font-variant-numeric:tabular-nums;}
+[data-testid="stCaptionContainer"] {color:#5C6A6A; opacity:1;}  /* captions at 5:1 contrast (WCAG AA) */
 @media (max-width: 640px) {
   .block-container {padding-left:1rem; padding-right:1rem;}
   .deal-card .amt {font-size:2.1rem;}
