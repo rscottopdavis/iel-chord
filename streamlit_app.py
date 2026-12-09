@@ -226,19 +226,11 @@ st.markdown(
     '<span class="s">Quote profit and margin calculator</span></div></div>',
     unsafe_allow_html=True)
 
-st.markdown("## What does this deal earn?")
-st.markdown(
-    "Chord is a **quote profit and margin calculator** for Common Chord Global, a fictional company that "
-    "delivers services to its customers **through local partners**. The customer pays your company an hourly "
-    "price. Your company pays a local partner an hourly rate to do the work. The difference is what the deal "
-    "earns before other expenses.")
-with st.container(border=True):
-    st.markdown(
-        "**Your role.** You manage a customer account. The customer wants a recurring local "
-        "service. Find a partner who can deliver it, see what the deal earns and who must review it, then "
-        "prepare the decision record for that reviewer.")
-st.caption("**Rules, not AI, calculate every figure and decide which partners are eligible.** An outside AI "
-           "helps interpret counteroffers and can offer advice in section 6. The engine calculates every figure.")
+st.markdown("## Which partner would you choose for this quote?")
+st.markdown("Your customer pays an hourly price. A local partner delivers the service for an hourly rate. "
+            "Compare what each eligible partner would earn your company and see who needs to review the quote.")
+st.caption("How to use Chord · Check eligibility, choose a partner, then try a different customer price. "
+           "Rules calculate the figures. AI advice is optional, and a person reviews the decision.")
 
 # ================================================================ 1 · request
 st.subheader("1 · What does the customer need?", anchor="request")
@@ -249,7 +241,7 @@ if custom:
                 f"{len(dataset.services)} services in Chord's synthetic dataset. Changing the market or the "
                 "service starts a new request; the hours, price and details below are kept.")
 else:
-    st.markdown("**First time here?** The Austrian request below is filled in. Press **Check partner eligibility** "
+    st.markdown("**First time here?** The selected example below is filled in. Press **Check partner eligibility** "
                 "to start. Afterwards, change one value and watch every figure update. Austria, Sweden and "
                 "Finland are guided examples; choose **Build your own quote** for any other market or service.")
 
@@ -378,7 +370,7 @@ if ss["stage"] >= 3 and vi is not None and not result.blocked:
         compare_table(ranked)
     else:
         st.markdown(f"Compare the partners side by side. Chord's rules rank by quality first, so **{pick}** is "
-                    "the default pick; you may choose another one, and the decision record will ask why.")
+                    "ranked first. Choose the partner you would use. If you choose another, record your reason.")
         compare_table(ranked)
         st.caption(f"Quality is a fictional partner score (minimum {policy.min_quality}); it does not measure a "
                    "customer outcome. Ranking: quality, then lower rate, then partner ID.")
@@ -387,7 +379,7 @@ if ss["stage"] >= 3 and vi is not None and not result.blocked:
         is_sel = s.partner_id == chosen_id
         cols[i % len(cols)].button(f"✓ {name(s.partner_id)} chosen" if is_sel else f"Choose {name(s.partner_id)}",
                                    key=f"choose_{s.partner_id}", on_click=_choose, args=(s.partner_id,),
-                                   type="primary" if not chosen_id or is_sel else "secondary", width="stretch")
+                                   type="primary" if is_sel else "secondary", width="stretch")
 
 # ================================================================ 4 · overview
 if chosen is not None and ss["stage"] >= 4:
