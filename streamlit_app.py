@@ -239,8 +239,8 @@ st.markdown("## Which partner would you choose for this quote?")
 st.markdown("Your customer pays an hourly price. A local partner delivers the service for an hourly rate. "
             "Compare what each eligible partner would earn your company and see who needs to review the quote.")
 st.caption("How to use Chord · Check eligibility, compare partners, then choose one to see what the quote earns "
-           "and who reviews it. Use Plan a negotiation to try a different price. Rules calculate the figures, "
-           "and AI advice is optional.")
+           "and who reviews it. Use Plan a negotiation to try a different price. Rules calculate the figures. "
+           "AI advice is optional, and a person reviews the decision.")
 
 # ================================================================ 1 · request
 st.subheader("1 · What does the customer need?", anchor="request")
