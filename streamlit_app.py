@@ -98,6 +98,7 @@ def _new_request() -> None:
     ss["selected"] = None
     ss["notice"] = None
     ss["neg_open"] = False
+    ss.pop("negotiation_trial_price", None)
     ss["ai_response"] = ""
     for k in RECORD_KEYS:
         ss.pop(k, None)
@@ -135,6 +136,7 @@ def _reveal(stage: int, anchor: str) -> None:
 
 def _choose(pid: str) -> None:
     if pid != ss.get("selected"):
+        ss.pop("negotiation_trial_price", None)
         for k in RECORD_KEYS:
             ss.pop(k, None)
     ss["selected"] = pid
@@ -149,6 +151,11 @@ def _open_negotiation() -> None:
 
 def _close_negotiation() -> None:
     ss["neg_open"] = False
+    ss["_scroll"] = "negotiation-launch"
+
+
+def _remember_trial(widget_key: str) -> None:
+    ss["negotiation_trial_price"] = ss[widget_key]
 
 
 def _clear_ai() -> None:
@@ -184,6 +191,7 @@ def run_engine(selected=None, price=None, rationale=None):
 # notes (rationale, justification) are discarded on any edit because they were written for other figures.
 if ss.get("_fp") != fp:
     if ss.get("_fp") is not None:
+        ss.pop("negotiation_trial_price", None)
         for k in RECORD_KEYS:
             ss.pop(k, None)
         kept, notice = reconcile_selection(ss.get("selected"), run_engine(), labels, policy)
@@ -230,8 +238,9 @@ st.markdown(
 st.markdown("## Which partner would you choose for this quote?")
 st.markdown("Your customer pays an hourly price. A local partner delivers the service for an hourly rate. "
             "Compare what each eligible partner would earn your company and see who needs to review the quote.")
-st.caption("How to use Chord · Check eligibility, choose a partner, then try a different customer price. "
-           "Rules calculate the figures. AI advice is optional, and a person reviews the decision.")
+st.caption("How to use Chord · Check eligibility, compare partners, then choose one to see what the quote earns "
+           "and who reviews it. Use Plan a negotiation to try a different price. Rules calculate the figures, "
+           "and AI advice is optional.")
 
 # ================================================================ 1 · request
 st.subheader("1 · What does the customer need?", anchor="request")
@@ -368,19 +377,23 @@ if ss["stage"] >= 3 and vi is not None and not result.blocked:
     if len(ranked) == 1:
         st.markdown(f"**{pick} is the only partner that qualifies.** Check what it costs and earns, then choose "
                     "it to see the full overview.")
-        compare_table(ranked)
     else:
         st.markdown(f"Compare the partners side by side. Chord's rules rank by quality first, so **{pick}** is "
                     "ranked first. Choose the partner you would use. If you choose another, record your reason.")
-        compare_table(ranked)
         st.caption(f"Quality is a fictional partner score (minimum {policy.min_quality}); it does not measure a "
                    "customer outcome. Ranking: quality, then lower rate, then partner ID.")
+    st.caption("Gross margin is the share of the customer's payment left after paying the partner. "
+               "The required reviewer is the team that reviews the quote before it can move forward.")
+    compare_table(ranked)
     cols = st.columns(min(len(ranked), 3))
-    for i, s in enumerate(sorted(ranked, key=lambda s: name(s.partner_id))):
-        is_sel = s.partner_id == chosen_id
-        cols[i % len(cols)].button(f"✓ {name(s.partner_id)} chosen" if is_sel else f"Choose {name(s.partner_id)}",
-                                   key=f"choose_{s.partner_id}", on_click=_choose, args=(s.partner_id,),
-                                   type="primary" if is_sel else "secondary", width="stretch")
+    for i, scenario in enumerate(ranked):
+        partner_id = scenario.partner_id
+        is_selected = partner_id == chosen_id
+        label = f"✓ {name(partner_id)} chosen" if is_selected else f"Choose {name(partner_id)}"
+        cols[i % len(cols)].button(
+            label, key=f"choose_{partner_id}", on_click=_choose, args=(partner_id,),
+            type="primary" if is_selected else "secondary", width="stretch",
+        )
 
 # ================================================================ 4 · overview
 if chosen is not None and ss["stage"] >= 4:
@@ -419,9 +432,11 @@ if chosen is not None and ss["stage"] >= 4:
     if target is not None:
         st.markdown(f"**Price needed for target margin** ({policy.margin_target_pct}%) with {name(chosen.partner_id)}: "
                     f"**{eur(target.price_per_hour_eur)}/hour**.")
-    st.button("Plan a negotiation", key="open_neg", on_click=_open_negotiation, icon=":material/handshake:")
-    st.caption("These figures come from Chord's rules engine for exactly the inputs above. Nothing is approved: "
-               f"the named reviewer decides. The decision record in section 7 checks readiness. {ANNUAL_NOTE}")
+    with st.container(key="negotiation-launch"):
+        st.button("Plan a negotiation", key="open_neg", on_click=_open_negotiation, icon=":material/handshake:")
+    st.markdown("When you’re happy with the quote, [prepare the decision record](#record) for the required "
+                "reviewer. A person makes the approval decision.")
+    st.caption(f"Chord’s rules calculate these figures from the quote above. {ANNUAL_NOTE}")
 
     # ------------------------------------------------------------ negotiation side panel
     @st.dialog("Plan your negotiation", width="medium", position="right", on_dismiss=_close_negotiation)
@@ -444,8 +459,12 @@ if chosen is not None and ss["stage"] >= 4:
         high = float(target.price_per_hour_eur) if target else working
         lo = float(int(max(0.0, min(cost * 0.85, working - 10))))
         hi = float(int(max(high * 1.15, working + 10)) + 1)
-        trial_price = st.slider("Hypothetical price per hour (€)", min_value=lo, max_value=hi, value=working,
-                                step=0.5, format="€%.2f", key=f"trial_{fp}_{chosen.partner_id}")
+        trial_key = f"trial_{fp}_{chosen.partner_id}"
+        trial_price = st.slider(
+            "Hypothetical price per hour (€)", min_value=lo, max_value=hi,
+            value=ss.get("negotiation_trial_price", working), step=0.5, format="€%.2f", key=trial_key,
+            on_change=_remember_trial, args=(trial_key,),
+        )
         t = counteroffer(run_engine(engine_choice, f"{Decimal(str(trial_price)):.2f}"), chosen.partner_id, chosen)
         if t is None:
             st.error("The engine cannot evaluate this price.")
@@ -693,9 +712,17 @@ if anchor:
 (function () {{
   var tries = 0, last = null;
   function step() {{
-    var doc = document, el = doc.getElementById("{anchor}");
-    var top = el ? el.getBoundingClientRect().top + window.scrollY : null;
-    if (el && top === last) {{ el.scrollIntoView({{behavior: "smooth", block: "start"}}); return; }}
+    var key = {json.dumps(anchor)};
+    var el = document.getElementById(key) || document.querySelector(".st-key-" + CSS.escape(key));
+    var visible = el && el.getClientRects().length > 0;
+    var top = visible ? el.getBoundingClientRect().top : null;
+    if (visible && top === last) {{
+      var button = key === "negotiation-launch" && el.querySelector("button");
+      var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({{behavior: button || reducedMotion ? "auto" : "smooth", block: button ? "center" : "start"}});
+      if (button) button.focus({{preventScroll: true}});
+      return;
+    }}
     last = top;
     if (++tries < 30) setTimeout(step, 120);
   }}
